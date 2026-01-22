@@ -39,8 +39,34 @@ def listen():
         return ""
 
 
+
 if __name__ == '__main__':
-    speak("Say wake word")
+    from ml_fuzzy_match import match_wake_word
+    from system_action import type_and_enter
+    import webbrowser
+    import pygame
+    import os
+
+    # Initialize Pygame Mixer
+    pygame.mixer.init()
+
+    def play_audio(file_path):
+        if os.path.exists(file_path):
+            pygame.mixer.music.load(file_path)
+            pygame.mixer.music.play()
+            while pygame.mixer.music.get_busy():
+                pygame.time.Clock().tick(10)
+        else:
+            print(f"Audio file not found: {file_path}")
+
+    # Paths to audio files
+    HELLO_AUDIO = r"voice\whats your order.mp3"
+    ROGER_AUDIO = r"voice\roger.mp3"
+
+    # Global State
+    study_mode = False
+
+    speak("System Online. Say 'Cosmo' to wake me up.")
 
     while True:
         command = listen().strip().lower()
@@ -48,74 +74,89 @@ if __name__ == '__main__':
         if not command:
             continue
 
-        if command.startswith(WAKE_WORD):
-            remaining = command.replace(WAKE_WORD, "", 1).strip()
-
+        # Check for Cosmo wake word
+        is_wake_word = match_wake_word(command)
         
-            # Face recognition disabled; uncomment this block to require it again.
-            # if not face_verified:
-            #     speak("Wake word accepted.")
-            #     if authenticate_face():
-            #         speak("Face recognition successful")
-            #         face_verified = True
-            #     else:
-            #         speak("Face recognition failed. Please type your password.")
-            #         typed_password = getpass.getpass("Enter password: ")
-            #         if typed_password != PASSWORD:
-            #             speak("Incorrect password. Shutting down Chopper.")
-            #             sys.exit()
-            #         else:
-            #             speak("Password accepted. Access granted.")
-            #             face_verified = True
-
-            # If something said after "zoro", use Gemini directly
-            if remaining:
-                speak(f"Thinking about {remaining}...")
-                result = deep_thought(f"Answer briefly: {remaining}")
-                speak(result)
-                speak("Going to sleep. Say wake word to continue.")
+        if is_wake_word:
+            # If the user said JUST "cosmo" or similar
+            parts = command.split()
+            remaining_command = ""
+            if len(parts) > 1:
+                remaining_command = " ".join(parts[1:])
+            
+            # If we just woke up with no command
+            if not remaining_command:
+                # Play "Hello boss" audio
+                play_audio(HELLO_AUDIO)
+                # Wait for next command
+                remaining_command = listen().strip().lower()
+            
+            if not remaining_command:
                 continue
 
-            # Only "zoro" was said, wake and ask for full command
-            speak("Hello master Lakshya. Give me your order.")
+            print(f"Processing command: {remaining_command}")
 
-            while True:
-                query = listen().strip().lower()
+            # Every valid command after wake word triggers "Roger" if verified
+            # But the requirement says "after each order play roger audio"
+            # We should play it BEFORE executing the action to confirm receipt? 
+            # "wait for clap sound then may hello boss ... and wait for command, then when i say lets study it play roger sound"
+            # Use requested flow: Command -> Play Roger -> Execute.
 
-                if not query:
-                    #speak("I didn't understand. Say again.")
-                    continue
+            # Study Mode Toggle
+            if "lets study" in remaining_command or "let's study" in remaining_command:
+                study_mode = True
+                play_audio(ROGER_AUDIO)
+                speak("Opening ChatGPT")
+                webbrowser.open("https://chatgpt.com")
+            
+            # Interaction in Study Mode
+            elif study_mode and "search" in remaining_command:
+                # Play Roger for confirmation? User said "after each order play roger audio"
+                play_audio(ROGER_AUDIO)
+                
+                # Extract prompt
+                prompt = remaining_command.replace("search", "", 1).strip()
+                if prompt:
+                    # Type directly into the active window (assumed to be ChatGPT)
+                    speak(f"Searching {prompt}")
+                    type_and_enter(prompt)
+                else:
+                    speak("What should I search?")
 
-                if "stop" in query:
-                    speak("Stopping. Goodbye master.")
-                    sys.exit()
+            # Stop/Exit Study Mode
+            elif "stop study" in remaining_command:
+                play_audio(ROGER_AUDIO)
+                study_mode = False
+                speak("Exiting study mode.")
 
-                if "no" in query:
-                    speak("Going to sleep. Say wake word to continue.")
-                    break
+            # Default logic
+            else:
+                 handled = process_command(remaining_command)
+                 if handled:
+                     play_audio(ROGER_AUDIO)
+                 else:
+                     if remaining_command:
+                          # If not handled by system...
+                          if study_mode:
+                               # Implicit search in Study Mode
+                               play_audio(ROGER_AUDIO)
+                               speak(f"Searching {remaining_command}")
+                               type_and_enter(remaining_command)
+                          else:
+                               # Talk to Gemini
+                               play_audio(ROGER_AUDIO) # Acknowledge
+                               speak(f"Thinking about {remaining_command}...")
+                               result = deep_thought(f"Answer briefly: {remaining_command}")
+                               speak(result)
 
-                # Check if this command is a Gemini query (optional)
-                if query.startswith(WAKE_WORD):
-                    short_cmd = query.replace(WAKE_WORD, "", 1).strip()
-                    if short_cmd:
-                        speak(f"Thinking about {short_cmd}...")
-                        result = deep_thought(f"Answer briefly: {short_cmd}")
-                        speak(result)
-                        speak("Going to sleep. Say wake word to continue.")
-                        break
-                    else:
-                        continue
-
-                # Try system commands
-                handled = process_command(query)
-
-                if not handled:
-                    speak("Deep thinking about this...")
-                    result = deep_thought(f"Answer briefly: {query}")
-                    speak(result)
-
-                speak("Going to sleep. Say wake word to continue.")
-                break
-
-        else:
-            speak("Wrong wake word. Try again.")
+            speak("Going silent.")
+        
+        elif command.startswith("zoro"):
+             # Legacy Zoro support
+             remaining = command.replace("zoro", "", 1).strip()
+             if remaining:
+                 speak(f"Thinking about {remaining}...")
+                 result = deep_thought(f"Answer briefly: {remaining}")
+                 speak(result)
+             else:
+                 speak("Yes master?")

@@ -10,6 +10,13 @@ import time
 from gemini_module import deep_thought
 
 
+def type_and_enter(text):
+    """Types text and presses enter."""
+    pyautogui.write(text)
+    pyautogui.press('enter')
+
+
+
 def process_command(command):
     command = command.lower()
 
@@ -77,7 +84,7 @@ def process_command(command):
         speak("Opening YouTube.")
         webbrowser.open("https://www.youtube.com")
         return True
-    elif "open portfolio" in command:
+    elif "portfolio" in command:
         speak("Opening Lakshya portfolio.")
         webbrowser.open("https://lakshyadharkar.netlify.app")
         return True
