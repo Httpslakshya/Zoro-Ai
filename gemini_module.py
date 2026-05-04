@@ -8,8 +8,8 @@ load_dotenv()
 # Set your API key
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 
-# Load Gemini Pro Model (you can change it later if needed)
-model = genai.GenerativeModel("models/gemini-1.5-flash")
+# Load Gemini Model
+model = genai.GenerativeModel("gemini-2.5-flash")
 
 
 def deep_thought(prompt: str) -> str:

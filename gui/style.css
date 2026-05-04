@@ -1,0 +1,166 @@
+/* Base Variables - Normal Mode (Blue) */
+:root {
+    --primary: #00f0ff;
+    --accent: #00ff9d;
+    --bg-dark: #00080c;
+    --bg-panel: rgba(0, 8, 12, 0.75);
+    --grid-color: rgba(0, 240, 255, 0.03);
+    --scan-color: rgba(0, 255, 157, 0.1);
+}
+
+/* Pro Mode (Orange) Override */
+body.pro-mode {
+    --primary: #ff8c00;
+    --accent: #ff3d00;
+    --bg-dark: #0c0600;
+    --bg-panel: rgba(12, 6, 0, 0.75);
+    --grid-color: rgba(255, 140, 0, 0.03);
+    --scan-color: rgba(255, 61, 0, 0.1);
+}
+
+body {
+    background-color: var(--bg-dark);
+    color: var(--primary);
+    font-family: 'Rajdhani', sans-serif;
+    overflow: hidden;
+    margin: 0;
+    transition: background-color 0.5s ease, color 0.5s ease;
+}
+
+/* Animations */
+@keyframes pulse-ring {
+    0% {
+        transform: scale(0.8);
+        opacity: 0.3;
+    }
+
+    50% {
+        transform: scale(1.1);
+        opacity: 0.6;
+    }
+
+    100% {
+        transform: scale(0.8);
+        opacity: 0.3;
+    }
+}
+
+@keyframes rotate-slow {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes rotate-reverse {
+    from {
+        transform: rotate(360deg);
+    }
+
+    to {
+        transform: rotate(0deg);
+    }
+}
+
+@keyframes scan-line {
+    0% {
+        top: 0%;
+    }
+
+    100% {
+        top: 100%;
+    }
+}
+
+/* Utility Classes for Effects */
+.glow-text {
+    text-shadow: 0 0 10px var(--primary), 0 0 20px rgba(0, 240, 255, 0.4);
+}
+
+.pro-mode .glow-text {
+    text-shadow: 0 0 10px var(--primary), 0 0 20px rgba(255, 140, 0, 0.4);
+}
+
+.glass-panel {
+    background: var(--bg-panel);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    transition: border-color 0.3s;
+}
+
+.orb-layer {
+    position: absolute;
+    border-radius: 50%;
+    border: 2px solid var(--primary);
+    opacity: 0.6;
+    transition: all 0.5s ease;
+}
+
+.scan-effect::after {
+    content: "";
+    position: absolute;
+    width: 100%;
+    height: 2px;
+    background: var(--scan-color);
+    top: 0;
+    left: 0;
+    animation: scan-line 4s linear infinite;
+    z-index: 10;
+    pointer-events: none;
+}
+
+.grid-bg {
+    background-image:
+        linear-gradient(var(--grid-color) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-color) 1px, transparent 1px);
+    background-size: 50px 50px;
+}
+
+/* Glitch Effect */
+.glitch-active {
+    animation: glitch-anim 0.2s cubic-bezier(.25, .46, .45, .94) both infinite;
+}
+
+@keyframes glitch-anim {
+    0% {
+        transform: translate(0)
+    }
+
+    20% {
+        transform: translate(-2px, 2px)
+    }
+
+    40% {
+        transform: translate(-2px, -2px)
+    }
+
+    60% {
+        transform: translate(2px, 2px)
+    }
+
+    80% {
+        transform: translate(2px, -2px)
+    }
+
+    100% {
+        transform: translate(0)
+    }
+}
+
+/* Typing / Terminal Effect */
+.cursor {
+    display: inline-block;
+    width: 8px;
+    height: 16px;
+    background-color: var(--primary);
+    animation: blink 1s step-end infinite;
+}
+
+@keyframes blink {
+    50% {
+        opacity: 0;
+    }
+}
