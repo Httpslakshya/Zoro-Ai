@@ -129,27 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 1000);
 });
 
-// Puter.js ElevenLabs TTS Handler
+// Browser-side TTS disabled to prevent dual voice overlap (handled cleanly by Python TTS)
 function speakText(text) {
-    return new Promise((resolve) => {
-        if (typeof puter === 'undefined') {
-            console.error("Puter.js not loaded.");
-            resolve();
-            return;
-        }
-
-        // Using eleven_multilingual_v2 for Hinglish support
-        puter.ai.txt2speech(text, { 
-            provider: "elevenlabs", 
-            model: "eleven_multilingual_v2" 
-        })
-        .then(audio => { 
-            audio.onended = resolve; 
-            audio.play(); 
-        })
-        .catch(err => {
-            console.error("Puter TTS Error:", err);
-            resolve();
-        });
-    });
+    return Promise.resolve();
 }

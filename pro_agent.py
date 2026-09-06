@@ -1,15 +1,20 @@
-import threading
-import time
-import pyautogui
-import json
-import logging
-import eel
-import os
-import webbrowser
-from gemini_module import generate_execution_plan
+"""
+pro_agent.py - Cosmo Pro Agent Powered by LangGraph Multi-Agent Architecture
+Coordinates Supervisor, Planner, Specialized Executors, and Verifier loop with Eel UI integration.
+"""
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+import threading
+import logging
+from agent_graph import run_cosmo_agent
+
+# Try importing eel if available in UI mode
+try:
+    import eel
+except ImportError:
+    eel = None
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
 
 class ProAgent:
     def __init__(self, speak_func):
@@ -18,12 +23,12 @@ class ProAgent:
         self.current_goal = ""
         self.stop_flag = False
 
-    def set_goal(self, goal):
+    def set_goal(self, goal: str):
         self.current_goal = goal
         self.stop_flag = False
         self.is_active = True
         
-        # Start the Agent Loop in a separate thread so it doesn't block main voice loop
+        # Run in separate thread to prevent blocking main UI/voice loop
         threading.Thread(target=self._agent_loop, daemon=True).start()
 
     def stop(self):
@@ -31,91 +36,33 @@ class ProAgent:
         self.is_active = False
 
     def _agent_loop(self):
-        self.speak(f"Planning: {self.current_goal}")
-        eel.updateStatus("Agent Planning...")
-        
-        # 1. Generate High-Level Plan (One-Shot)
+        self.speak(f"Processing goal: {self.current_goal}")
+        if eel:
+            try:
+                eel.updateStatus("Agent Active...")
+                eel.addSysLog("agent", f"Goal: {self.current_goal}")
+            except Exception:
+                pass
+
         try:
-            plan_json = generate_execution_plan(self.current_goal)
-            logging.info(f"Agent Plan: {plan_json}")
-            
-            plan_steps = json.loads(plan_json)
-            
-            if not isinstance(plan_steps, list):
-                raise ValueError("Plan must be a list of steps")
-                
+            # Delegate to LangGraph Multi-Agent Graph (Supervisor -> Planner -> Executor -> Verifier)
+            response = run_cosmo_agent(self.current_goal)
+            self.speak(response)
+
+            if eel:
+                try:
+                    eel.updateStatus("Online")
+                    eel.addSysLog("agent", f"Result: {response}")
+                except Exception:
+                    pass
+
         except Exception as e:
-            logging.error(f"Planning Error: {e}")
-            self.speak("I couldn't generate a plan for that goal.")
-            eel.updateStatus("Error")
-            self.is_active = False
-            return
+            logging.error(f"[ProAgent] Error: {e}")
+            self.speak("I encountered an issue while processing the goal.")
+            if eel:
+                try:
+                    eel.updateStatus("Error")
+                except Exception:
+                    pass
 
-        # 2. Execute Plan
-        self.speak(f"Executing plan with {len(plan_steps)} steps.")
-        eel.updateStatus("Agent Executing...")
-        
-        for i, step in enumerate(plan_steps):
-            if self.stop_flag:
-                self.speak("Agent stopped.")
-                break
-                
-            action = step.get("action", "").upper()
-            value = step.get("value", "")
-            
-            eel.updateStatus(f"Step {i+1}: {action} {value}")
-            eel.addSysLog('agent', f"{action}: {value}")
-            print(f"Executing: {action} -> {value}")
-            
-            try:
-                self._execute_step(action, value)
-            except Exception as e:
-                logging.error(f"Execution Error at step {i+1}: {e}")
-                eel.addSysLog('agent', f"Error: {e}")
-                # Continue or break? Let's break for safety.
-                self.speak("I encountered an error executing the plan.")
-                break
-                
-            # Small delay between steps
-            time.sleep(0.5)
-
-        if not self.stop_flag:
-            eel.updateStatus("Online")
-            # If the last step wasn't a completion message, maybe just say done is good?
-            # Or reliance on the "COMPLETED" primitive.
-        
         self.is_active = False
-
-    def _execute_step(self, action, value):
-        if action == "OPEN_APP":
-            # Simple start command. 
-            # Note: 'start' in Windows works for known apps or paths.
-            # Safety: Sanitize input needed? For now, trust LLM.
-            os.system(f"start {value}")
-            
-        elif action == "OPEN_URL":
-            webbrowser.open(value)
-            
-        elif action == "TYPE":
-            # Pyautogui write
-            pyautogui.write(str(value), interval=0.05)
-            
-        elif action == "PRESS":
-            # Value can be string "enter" or list ["ctrl", "t"]
-            if isinstance(value, list):
-                pyautogui.hotkey(*value)
-            else:
-                pyautogui.press(value)
-                
-        elif action == "WAIT":
-            # Value should be seconds
-            try:
-                time.sleep(float(value))
-            except:
-                time.sleep(1)
-                
-        elif action == "COMPLETED":
-            self.speak(value)
-            
-        else:
-            logging.warning(f"Unknown action: {action}")

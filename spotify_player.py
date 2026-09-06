@@ -25,20 +25,21 @@ except Exception as e:
     print("Spotify not configured or error initializing: ", e)
     sp = None
 
-def play_song_on_spotify(query):
+def play_song_on_spotify(query: str):
     if not sp:
-        print("Spotify is not configured. Please add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to .env")
-        return
+        return False, "Spotify is not configured in .env"
 
     try:
         results = sp.search(q=query, type='track', limit=1)
-        if results['tracks']['items']:
+        if results and results.get('tracks', {}).get('items'):
             song = results['tracks']['items'][0]
             name = song['name']
             artists = ", ".join([artist['name'] for artist in song['artists']])
             print(f"🎵 Playing: {name} by {artists}")
             webbrowser.open(song['external_urls']['spotify'])
+            return True, f"Playing '{name}' by {artists} on Spotify."
         else:
-            print("❌ No results found on Spotify.")
+            return False, f"No tracks found on Spotify for '{query}'."
     except Exception as e:
-        print(f"Error searching Spotify: {e}")
+        print(f"Spotify playback error ({e})")
+        return False, str(e)

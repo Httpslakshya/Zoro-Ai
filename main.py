@@ -1,53 +1,82 @@
+import warnings
+warnings.filterwarnings("ignore")
+
+import logging
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("chromadb").setLevel(logging.WARNING)
+logging.getLogger("comtypes").setLevel(logging.WARNING)
+logging.getLogger("urllib3").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 import speech_recognition as sr
 import pyttsx3
-# from face_recognition_module import authenticate_face  # Face recognition disabled
-from system_action import process_command
-import getpass
 import sys
-from gemini_module import deep_thought
+import os
+import io
+import time
+from dotenv import load_dotenv
 
-WAKE_WORD = "zoro"
-PASSWORD = "roronoa zoro"
+load_dotenv()
+
+from llm_gateway import gateway
+from agent_graph import run_cosmo_agent
+from ml_fuzzy_match import extract_wake_word, is_pro_mode_trigger, is_exit_pro_mode
 
 engine = pyttsx3.init()
 voices = engine.getProperty('voices')
 engine.setProperty('voice', voices[0].id)
 
-face_verified = True  # Skip face recognition (set False + uncomment block to re-enable)
+face_verified = True
 
 
 def speak(text):
-    print(f"AI: {text}")
+    print(f"🤖 Cosmo: {text}")
     engine.say(text)
     engine.runAndWait()
 
 
 def listen():
     recognizer = sr.Recognizer()
+    recognizer.dynamic_energy_threshold = True
     with sr.Microphone() as source:
-        print("Listening...")
-        recognizer.adjust_for_ambient_noise(source)
-        audio = recognizer.listen(source)
+        print("\n🎤 Listening...")
+        recognizer.adjust_for_ambient_noise(source, duration=0.6)
+        audio = recognizer.listen(source, timeout=8, phrase_time_limit=12)
 
+    # 1. Primary STT: Ultra-fast Groq Whisper Turbo (<250ms)
     try:
-        print("Recognizing...")
+        wav_bytes = audio.get_wav_data()
+        buffer = io.BytesIO(wav_bytes)
+        buffer.name = "audio.wav"
+        text = gateway.transcribe_audio(buffer)
+        if text:
+            clean = text.strip()
+            # Filter out whisper hallucinations on empty background audio
+            if clean.lower() not in ["thank you.", "thank you", "you", "bye.", "okay."]:
+                print(f"🗣️ User: {clean}")
+                return clean.lower()
+    except Exception as e:
+        pass
+
+    # 2. Fallback STT: Google Speech Recognition
+    try:
         command = recognizer.recognize_google(audio, language='en-in')
-        print(f"User said: {command}")
+        print(f"🗣️ User (Google): {command}")
         return command.lower()
     except Exception:
-        #speak("Sorry, I didn't catch that.")
         return ""
 
 
-
 if __name__ == '__main__':
-    from ml_fuzzy_match import match_wake_word
+    if "--gui" in sys.argv or "-g" in sys.argv:
+        from run_gui import main as run_gui_main
+        run_gui_main()
+        sys.exit(0)
+
     from system_action import type_and_enter
     import webbrowser
     import pygame
-    import os
 
-    # Initialize Pygame Mixer
     pygame.mixer.init()
 
     def play_audio(file_path):
@@ -56,107 +85,125 @@ if __name__ == '__main__':
             pygame.mixer.music.play()
             while pygame.mixer.music.get_busy():
                 pygame.time.Clock().tick(10)
-        else:
-            print(f"Audio file not found: {file_path}")
 
-    # Paths to audio files
     HELLO_AUDIO = r"voice\whats your order.mp3"
     ROGER_AUDIO = r"voice\roger.mp3"
 
-    # Global State
     study_mode = False
+    pro_mode = False
+    is_awake = False
+    last_interaction_time = 0
+    SESSION_TIMEOUT = 25  # seconds to stay in active conversation
 
-    speak("System Online. Say 'Cosmo' to wake me up.")
+    speak("Cosmo Multi-Agent System Online. Say 'Cosmo' to start.")
 
-    while True:
-        command = listen().strip().lower()
+    try:
+        while True:
+            try:
+                command = listen()
+            except sr.WaitTimeoutError:
+                command = ""
+            except Exception:
+                command = ""
 
-        if not command:
-            continue
+            now = time.time()
 
-        # Check for Cosmo wake word
-        is_wake_word = match_wake_word(command)
-        
-        if is_wake_word:
-            # If the user said JUST "cosmo" or similar
-            parts = command.split()
-            remaining_command = ""
-            if len(parts) > 1:
-                remaining_command = " ".join(parts[1:])
-            
-            # If we just woke up with no command
-            if not remaining_command:
-                # Play "Hello boss" audio
-                play_audio(HELLO_AUDIO)
-                # Wait for next command
-                remaining_command = listen().strip().lower()
-            
-            if not remaining_command:
+            # Check if conversation session timed out
+            if is_awake and (now - last_interaction_time > SESSION_TIMEOUT):
+                is_awake = False
+                speak("Going to sleep. Say 'Cosmo' whenever you need me.")
+
+            if not command:
                 continue
 
-            print(f"Processing command: {remaining_command}")
+            # Check for wake word
+            has_wake_word, remaining_command = extract_wake_word(command)
 
-            # Every valid command after wake word triggers "Roger" if verified
-            # But the requirement says "after each order play roger audio"
-            # We should play it BEFORE executing the action to confirm receipt? 
-            # "wait for clap sound then may hello boss ... and wait for command, then when i say lets study it play roger sound"
-            # Use requested flow: Command -> Play Roger -> Execute.
+            # If not awake and wake word detected
+            if not is_awake:
+                if has_wake_word:
+                    is_awake = True
+                    last_interaction_time = time.time()
+                    
+                    # If said just 'Cosmo'
+                    if not remaining_command:
+                        play_audio(HELLO_AUDIO)
+                        speak("Hello boss, how can I help you?")
+                        continue
+                    else:
+                        command_to_process = remaining_command
+                else:
+                    continue
+            else:
+                last_interaction_time = time.time()
+                command_to_process = remaining_command if has_wake_word else command
+
+            # User wants to exit or sleep
+            if command_to_process in ["stop", "exit", "sleep", "go to sleep", "be quiet", "shut up", "bye"]:
+                play_audio(ROGER_AUDIO)
+                is_awake = False
+                pro_mode = False
+                speak("Going to sleep. Have a great day!")
+                continue
+
+            # Pro Mode / Agent Mode trigger
+            if is_pro_mode_trigger(command_to_process):
+                pro_mode = True
+                play_audio(ROGER_AUDIO)
+                # Check if there's an attached goal
+                cleaned_goal = command_to_process
+                for trigger in ["pro mode", "promode", "agent mode", "pro mod"]:
+                    if trigger in cleaned_goal:
+                        cleaned_goal = cleaned_goal.replace(trigger, "").strip()
+                if cleaned_goal:
+                    command_to_process = cleaned_goal
+                else:
+                    speak("Pro Agent Mode activated. What is your multi-step goal?")
+                    continue
+
+            if is_exit_pro_mode(command_to_process):
+                pro_mode = False
+                play_audio(ROGER_AUDIO)
+                speak("Exited Pro mode. Back to standard mode.")
+                continue
 
             # Study Mode Toggle
-            if "lets study" in remaining_command or "let's study" in remaining_command:
+            if "lets study" in command_to_process or "study mode" in command_to_process:
                 study_mode = True
                 play_audio(ROGER_AUDIO)
-                speak("Opening ChatGPT")
+                speak("Study mode enabled. Opening ChatGPT.")
                 webbrowser.open("https://chatgpt.com")
-            
-            # Interaction in Study Mode
-            elif study_mode and "search" in remaining_command:
-                # Play Roger for confirmation? User said "after each order play roger audio"
-                play_audio(ROGER_AUDIO)
-                
-                # Extract prompt
-                prompt = remaining_command.replace("search", "", 1).strip()
-                if prompt:
-                    # Type directly into the active window (assumed to be ChatGPT)
-                    speak(f"Searching {prompt}")
-                    type_and_enter(prompt)
-                else:
-                    speak("What should I search?")
+                continue
 
-            # Stop/Exit Study Mode
-            elif "stop study" in remaining_command:
+            if "stop study" in command_to_process or "exit study" in command_to_process:
                 play_audio(ROGER_AUDIO)
                 study_mode = False
                 speak("Exiting study mode.")
+                continue
 
-            # Default logic
-            else:
-                 handled = process_command(remaining_command)
-                 if handled:
-                     play_audio(ROGER_AUDIO)
-                 else:
-                     if remaining_command:
-                          # If not handled by system...
-                          if study_mode:
-                               # Implicit search in Study Mode
-                               play_audio(ROGER_AUDIO)
-                               speak(f"Searching {remaining_command}")
-                               type_and_enter(remaining_command)
-                          else:
-                               # Talk to Gemini
-                               play_audio(ROGER_AUDIO) # Acknowledge
-                               speak(f"Thinking about {remaining_command}...")
-                               result = deep_thought(f"Answer briefly: {remaining_command}")
-                               speak(result)
+            # Study Mode Quick Search
+            if study_mode and ("search" in command_to_process or command_to_process.startswith("what is")):
+                play_audio(ROGER_AUDIO)
+                prompt = command_to_process.replace("search", "", 1).strip()
+                speak(f"Searching {prompt} in ChatGPT")
+                type_and_enter(prompt)
+                continue
 
-            speak("Going silent.")
-        
-        elif command.startswith("zoro"):
-             # Legacy Zoro support
-             remaining = command.replace("zoro", "", 1).strip()
-             if remaining:
-                 speak(f"Thinking about {remaining}...")
-                 result = deep_thought(f"Answer briefly: {remaining}")
-                 speak(result)
-             else:
-                 speak("Yes master?")
+            # Core Execution through LangGraph Multi-Agent Architecture
+            print(f"[Processing] {command_to_process}")
+            play_audio(ROGER_AUDIO)
+            
+            try:
+                response = run_cosmo_agent(command_to_process)
+                speak(response)
+            except KeyboardInterrupt:
+                raise
+            except Exception as e:
+                logging.error(f"Error executing agent graph: {e}")
+                speak("I encountered an issue running that command. Please try again.")
+
+    except (KeyboardInterrupt, SystemExit):
+        print("\n🛑 Cosmo stopped by user. Goodbye!")
+        sys.exit(0)
+
+
